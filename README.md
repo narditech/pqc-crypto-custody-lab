@@ -142,7 +142,7 @@ internal/bench           percentile measurement used by cmd/bench
 ## Run it
 
 Requirements: Go 1.25 or newer (CIRCL v1.6.5). `CGO_ENABLED=0` is set by
-the Makefile.
+the Makefile, except for `make test`: the race detector needs a C compiler.
 
 ```bash
 make demo     # migration walkthrough
@@ -239,7 +239,8 @@ point: both must pass.
 - insufficient balance
 - concurrent spends of the same nonce (exactly one winner)
 
-A failed check returns an error and leaves the ledger unchanged.
+A failed check returns an error and leaves the ledger unchanged. The tests
+compare both wallets before and after every rejection.
 
 ## Honest Limits
 

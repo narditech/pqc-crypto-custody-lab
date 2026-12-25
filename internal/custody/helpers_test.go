@@ -1,6 +1,8 @@
 package custody
 
 import (
+	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/narditech/pqc-crypto-custody-lab/internal/schemes"
@@ -152,4 +154,20 @@ func mustWallet(t *testing.T, l *Ledger, id string) Wallet {
 		t.Fatal(err)
 	}
 	return w
+}
+
+// reject applies a transaction the ledger must refuse and checks that
+// neither wallet changed: balance, nonce, state, and keys.
+func (f *fixture) reject(t *testing.T, tx Tx, want error) {
+	t.Helper()
+	alice, bob := mustWallet(t, f.ledger, "alice"), mustWallet(t, f.ledger, "bob")
+	if err := f.ledger.Apply(tx); !errors.Is(err, want) {
+		t.Fatalf("got %v, want %v", err, want)
+	}
+	if got := mustWallet(t, f.ledger, "alice"); !reflect.DeepEqual(got, alice) {
+		t.Fatalf("rejected transaction changed alice: %+v, was %+v", got, alice)
+	}
+	if got := mustWallet(t, f.ledger, "bob"); !reflect.DeepEqual(got, bob) {
+		t.Fatalf("rejected transaction changed bob: %+v, was %+v", got, bob)
+	}
 }

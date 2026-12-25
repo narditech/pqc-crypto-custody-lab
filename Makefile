@@ -1,8 +1,9 @@
 .PHONY: test bench demo vet
 
-# Pure Go: no CGo, no liboqs.
+# Pure Go: no CGo, no liboqs. Only the race detector needs a C toolchain.
 export CGO_ENABLED := 0
 
+test: export CGO_ENABLED := 1
 test:
 	go test -race ./...
 
