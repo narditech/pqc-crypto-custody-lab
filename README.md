@@ -157,13 +157,13 @@ Or without Make:
 go test -race ./...
 go vet ./...
 go run ./cmd/demo
-go run ./cmd/bench -samples 200
+go run ./cmd/bench -samples 1000
 ```
 
 ## Measured sizes and latency
 
-Numbers below are from `make bench` on this environment:
-Go 1.25.0, linux/amd64, Intel Xeon, `CGO_ENABLED=0`, 200 samples
+Numbers below are from the commands in `make bench` on this environment:
+Go 1.25.0, linux/amd64, Intel Xeon 2.30GHz, `CGO_ENABLED=0`, 1000 samples
 (SLH-DSA capped at 40). Sign/verify timings start from marshalled key
 bytes and include unmarshal. Re-run `make bench` on your machine before
 citing them as local results.
@@ -183,47 +183,56 @@ Block headers and other overhead are ignored.
 | Hybrid-Ed25519-ML-DSA-65 | 1984 | 3373 | 5435 | 183 |
 
 A hybrid spend is about 31× larger than the Ed25519 spend in this
-encoding. An SLH-DSA-SHA2-128f spend is about 99× larger. That is the
-block-capacity problem BIP-360-style discussions keep hitting: PQC
-security is not free in bytes.
+encoding. An SLH-DSA-SHA2-128f spend is about 99× larger. PQC security is
+not free in bytes, and any chain that adopts these signatures has to pay
+for them in block space.
+
+The two PQC schemes are not at the same security level: ML-DSA-65 is NIST
+category 3 and SLH-DSA-SHA2-128f is category 1.
 
 ### Sign latency
 
 | Scheme | p50 | p95 | p99 | n |
 | --- | ---: | ---: | ---: | ---: |
-| Ed25519 | 20.4µs | 22.2µs | 32.2µs | 200 |
-| ECDSA-P256 | 52.1µs | 62.1µs | 66.2µs | 200 |
-| ML-DSA-65 | 359.6µs | 557.4µs | 595.0µs | 200 |
-| SLH-DSA-SHA2-128f | 15.56ms | 15.61ms | 15.67ms | 40 |
-| Hybrid-Ed25519-ML-DSA-65 | 667.4µs | 850.9µs | 928.0µs | 200 |
+| Ed25519 | 15.7µs | 17.3µs | 32.1µs | 1000 |
+| ECDSA-P256 | 49.0µs | 73.4µs | 100.6µs | 1000 |
+| ML-DSA-65 | 213.9µs | 655.3µs | 885.9µs | 1000 |
+| SLH-DSA-SHA2-128f | 12.70ms | 13.18ms | 13.30ms | 40 |
+| Hybrid-Ed25519-ML-DSA-65 | 234.2µs | 659.8µs | 993.5µs | 1000 |
+
+ML-DSA signs by rejection sampling: it tries until a signature passes, about
+five attempts on average for ML-DSA-65. That is why p99 is about four times
+p50. The lab signs deterministically, so a repeated message repeats the same
+number of attempts, and the result would describe one key and message instead
+of the scheme. Every sample therefore signs a different message.
 
 ### Verify latency and batch throughput
 
 | Scheme | p50 | p95 | p99 | batch verify/s |
 | --- | ---: | ---: | ---: | ---: |
-| Ed25519 | 46.6µs | 52.6µs | 66.7µs | 21041 |
-| ECDSA-P256 | 75.3µs | 85.2µs | 90.9µs | 12966 |
-| ML-DSA-65 | 99.0µs | 153.9µs | 197.4µs | 9960 |
-| SLH-DSA-SHA2-128f | 893.3µs | 902.8µs | 905.9µs | 1120 |
-| Hybrid-Ed25519-ML-DSA-65 | 144.7µs | 189.7µs | 196.3µs | 6892 |
+| Ed25519 | 37.1µs | 48.6µs | 56.2µs | 26914 |
+| ECDSA-P256 | 64.8µs | 107.2µs | 120.2µs | 16328 |
+| ML-DSA-65 | 81.1µs | 113.5µs | 208.8µs | 11766 |
+| SLH-DSA-SHA2-128f | 776.7µs | 850.0µs | 859.7µs | 1219 |
+| Hybrid-Ed25519-ML-DSA-65 | 121.9µs | 143.0µs | 199.8µs | 7716 |
 
 Hybrid verification costs about the sum of the two halves. That is the
 point: both must pass.
 
-### Go `Benchmark*` (same run)
+### Go `Benchmark*`
 
 | Benchmark | ns/op |
 | --- | ---: |
-| Sign/Ed25519 | 21255 |
-| Sign/ECDSA-P256 | 52548 |
-| Sign/ML-DSA-65 | 452157 |
-| Sign/SLH-DSA-SHA2-128f | 15399927 |
-| Sign/Hybrid-Ed25519-ML-DSA-65 | 753131 |
-| Verify/Ed25519 | 45368 |
-| Verify/ECDSA-P256 | 76198 |
-| Verify/ML-DSA-65 | 101927 |
-| Verify/SLH-DSA-SHA2-128f | 954913 |
-| Verify/Hybrid-Ed25519-ML-DSA-65 | 168151 |
+| Sign/Ed25519 | 18071 |
+| Sign/ECDSA-P256 | 46421 |
+| Sign/ML-DSA-65 | 267215 |
+| Sign/SLH-DSA-SHA2-128f | 12981656 |
+| Sign/Hybrid-Ed25519-ML-DSA-65 | 287071 |
+| Verify/Ed25519 | 38100 |
+| Verify/ECDSA-P256 | 64152 |
+| Verify/ML-DSA-65 | 93391 |
+| Verify/SLH-DSA-SHA2-128f | 844016 |
+| Verify/Hybrid-Ed25519-ML-DSA-65 | 130860 |
 
 ## Guardrails
 
@@ -248,8 +257,10 @@ A failed check returns an error and leaves the ledger unchanged.
   vendor API. Transaction encoding is lab-specific.
 - No HSM, secure element, or hardware-wallet firmware.
 - No threshold / MPC PQC. Keys are ordinary process memory.
-- Not a BIP-360 or EIP-7932 implementation. Those drafts motivate the
-  migration states; they are not reproduced here.
+- Not a BIP-360 or EIP-7932 implementation. BIP-360 drafts an output type
+  without the quantum-exposed key path and leaves PQC signatures to later
+  proposals. EIP-7932 drafts a registry of signature algorithms. The
+  migration states here are the lab's own design.
 - SLH-DSA in this lab is SHA2-128f, not the smaller SHA2-128s set.
 - The 1 MB block model ignores headers, witness discounts, and
   aggregation. It is a size ratio, not a fee market.

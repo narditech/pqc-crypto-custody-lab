@@ -12,7 +12,7 @@ import (
 )
 
 func main() {
-	samples := flag.Int("samples", 200, "timed sign/verify samples per scheme (SLH-DSA capped at 40)")
+	samples := flag.Int("samples", 1000, "timed sign/verify samples per scheme (SLH-DSA capped at 40)")
 	flag.Parse()
 
 	fmt.Printf("pqc-crypto-custody-lab bench\n")
@@ -51,5 +51,6 @@ func main() {
 	fmt.Println("- tx/MB = floor(1_000_000 / tx). Block headers and other overhead are ignored.")
 	fmt.Println("- SLH-DSA uses FIPS 205 SLH-DSA-SHA2-128f (fast parameter set).")
 	fmt.Println("- Hybrid is Ed25519 + ML-DSA-65; both signatures must verify.")
+	fmt.Println("- Every sample signs a different message, so ML-DSA latency covers its rejection-sampling spread.")
 	fmt.Println("- Sign/verify timings start from marshalled key bytes and include unmarshal.")
 }

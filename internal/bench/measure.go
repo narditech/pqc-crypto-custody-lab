@@ -1,5 +1,5 @@
 // Package bench measures signature sizes, serialized transaction sizes,
-// simulated 1 MiB block capacity, and sign/verify latency percentiles.
+// simulated 1 MB block capacity, and sign/verify latency percentiles.
 package bench
 
 import (
@@ -64,7 +64,13 @@ func Measure(s schemes.Scheme, samples int) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	msg := []byte("pqc-crypto-custody-lab benchmark message")
+	// Every sample signs its own message. ML-DSA signs by rejection sampling,
+	// so the cost depends on how many attempts a key and message need. This lab
+	// signs deterministically: repeating one message would repeat one attempt
+	// count and report the luck of the key instead of the scheme.
+	message := func(i int) []byte {
+		return fmt.Appendf(nil, "pqc-crypto-custody-lab benchmark message %08d", i)
+	}
 
 	// Warmup so the first sample is not dominated by lazy init.
 	warm := 3
@@ -72,6 +78,7 @@ func Measure(s schemes.Scheme, samples int) (Result, error) {
 		warm = 1
 	}
 	for i := 0; i < warm; i++ {
+		msg := message(-1 - i)
 		sig, _, err := s.Sign(kp.PrivateKey, msg)
 		if err != nil {
 			return Result{}, err
@@ -83,8 +90,9 @@ func Measure(s schemes.Scheme, samples int) (Result, error) {
 
 	signSamples := make([]time.Duration, samples)
 	verifySamples := make([]time.Duration, samples)
-	var lastSig []byte
+	var lastMsg, lastSig []byte
 	for i := 0; i < samples; i++ {
+		msg := message(i)
 		sig, elapsed, err := s.Sign(kp.PrivateKey, msg)
 		if err != nil {
 			return Result{}, err
@@ -95,7 +103,7 @@ func Measure(s schemes.Scheme, samples int) (Result, error) {
 			return Result{}, fmt.Errorf("%s verify failed during measurement", s.Name())
 		}
 		verifySamples[i] = velapsed
-		lastSig = sig
+		lastMsg, lastSig = msg, sig
 	}
 
 	txBytes, err := serializedSpendSize(s, kp, lastSig)
@@ -109,7 +117,7 @@ func Measure(s schemes.Scheme, samples int) (Result, error) {
 	}
 	start := time.Now()
 	for i := 0; i < batchN; i++ {
-		ok, _, err := s.Verify(kp.PublicKey, msg, lastSig)
+		ok, _, err := s.Verify(kp.PublicKey, lastMsg, lastSig)
 		if err != nil || !ok {
 			return Result{}, fmt.Errorf("%s batch verify failed", s.Name())
 		}
