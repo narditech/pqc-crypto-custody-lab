@@ -13,10 +13,7 @@ func TestDowngradeClassicalOnlySpendRejectedInHybrid(t *testing.T) {
 	f := newFixture(t, schemes.NameMLDSA65)
 	f.migrateToHybrid(t)
 	tx := f.spendClassical(t, 10)
-	err := f.ledger.Apply(tx)
-	if !errors.Is(err, ErrMissingPQC) {
-		t.Fatalf("got %v, want missing PQC", err)
-	}
+	f.reject(t, tx, ErrMissingPQC)
 	if mustWallet(t, f.ledger, "alice").Balance != 1_000_000 {
 		t.Fatal("downgrade spend moved funds")
 	}
@@ -27,10 +24,7 @@ func TestDowngradeClassicalOnlySpendRejectedInPQCOnly(t *testing.T) {
 	f.migrateToHybrid(t)
 	f.retire(t)
 	tx := f.spendClassical(t, 10)
-	err := f.ledger.Apply(tx)
-	if !errors.Is(err, ErrDowngrade) {
-		t.Fatalf("got %v, want downgrade", err)
-	}
+	f.reject(t, tx, ErrDowngrade)
 }
 
 func TestExplicitDowngradeTransitionRejected(t *testing.T) {
@@ -43,9 +37,7 @@ func TestExplicitDowngradeTransitionRejected(t *testing.T) {
 	if err := SignPQC(&tx, f.pqcScheme, f.alicePQC.PrivateKey); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.ledger.Apply(tx); !errors.Is(err, ErrDowngrade) {
-		t.Fatalf("got %v", err)
-	}
+	f.reject(t, tx, ErrDowngrade)
 	if mustWallet(t, f.ledger, "alice").State != StateHybridMigrating {
 		t.Fatal("downgrade changed state")
 	}
@@ -55,9 +47,7 @@ func TestExplicitDowngradeTransitionRejected(t *testing.T) {
 	if err := SignPQC(&tx, f.pqcScheme, f.alicePQC.PrivateKey); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.ledger.Apply(tx); !errors.Is(err, ErrDowngrade) {
-		t.Fatalf("pqc-only downgrade: %v", err)
-	}
+	f.reject(t, tx, ErrDowngrade)
 	if mustWallet(t, f.ledger, "alice").State != StatePQCOnly {
 		t.Fatal("downgrade left PQC_ONLY")
 	}
@@ -68,9 +58,7 @@ func TestStrippedPQCSignatureRejected(t *testing.T) {
 	f.migrateToHybrid(t)
 	tx := f.spendHybrid(t, 10)
 	tx.PQCSig = nil
-	if err := f.ledger.Apply(tx); !errors.Is(err, ErrMissingPQC) {
-		t.Fatalf("stripped: %v", err)
-	}
+	f.reject(t, tx, ErrMissingPQC)
 }
 
 func TestTruncatedPQCSignatureRejected(t *testing.T) {
@@ -78,9 +66,7 @@ func TestTruncatedPQCSignatureRejected(t *testing.T) {
 	f.migrateToHybrid(t)
 	tx := f.spendHybrid(t, 10)
 	tx.PQCSig = tx.PQCSig[:len(tx.PQCSig)/2]
-	if err := f.ledger.Apply(tx); !errors.Is(err, ErrBadSignature) {
-		t.Fatalf("truncated: %v", err)
-	}
+	f.reject(t, tx, ErrBadSignature)
 	if mustWallet(t, f.ledger, "alice").Nonce != 2 {
 		// commit + activate consumed nonces 1 and 2; failed spend must not advance
 		t.Fatalf("nonce advanced to %d", mustWallet(t, f.ledger, "alice").Nonce)
@@ -92,9 +78,7 @@ func TestValidClassicalInvalidPQCFailsClosed(t *testing.T) {
 	f.migrateToHybrid(t)
 	tx := f.spendHybrid(t, 10)
 	tx.PQCSig[0] ^= 0xff
-	if err := f.ledger.Apply(tx); !errors.Is(err, ErrBadSignature) {
-		t.Fatalf("got %v", err)
-	}
+	f.reject(t, tx, ErrBadSignature)
 	if mustWallet(t, f.ledger, "bob").Balance != 0 {
 		t.Fatal("fail-open: funds moved with invalid PQC signature")
 	}
@@ -106,9 +90,7 @@ func TestNonceReplayRejected(t *testing.T) {
 	if err := f.ledger.Apply(tx); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.ledger.Apply(tx); !errors.Is(err, ErrNonceReplay) {
-		t.Fatalf("got %v", err)
-	}
+	f.reject(t, tx, ErrNonceReplay)
 	if mustWallet(t, f.ledger, "alice").Balance != 1_000_000-10 {
 		t.Fatal("replay moved funds twice")
 	}
@@ -121,9 +103,7 @@ func TestOutOfOrderNonceRejected(t *testing.T) {
 	if err := SignClassical(&tx, f.aliceClassical.PrivateKey); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.ledger.Apply(tx); !errors.Is(err, ErrNonceOutOfOrder) {
-		t.Fatalf("got %v", err)
-	}
+	f.reject(t, tx, ErrNonceOutOfOrder)
 }
 
 func TestRevokedClassicalKeyRejectedAfterPQCOnly(t *testing.T) {
@@ -139,26 +119,20 @@ func TestRevokedClassicalKeyRejectedAfterPQCOnly(t *testing.T) {
 	// accepts the PQC signature. The classical key is retired, not a
 	// second factor. Strip the PQC half to prove classical cannot spend.
 	tx.PQCSig = nil
-	if err := f.ledger.Apply(tx); !errors.Is(err, ErrDowngrade) {
-		t.Fatalf("got %v", err)
-	}
+	f.reject(t, tx, ErrDowngrade)
 
 	// A hybrid spend after retirement is also rejected: classical is revoked
 	// as an authority, and PQC_ONLY does not require it. Extra classical
 	// bytes with a valid PQC sig should still succeed, because the PQC
 	// signature is what authorizes. Confirm classical-only cannot.
 	tx = f.spendClassical(t, 10)
-	if err := f.ledger.Apply(tx); err == nil {
-		t.Fatal("classical-only spend accepted after retirement")
-	}
+	f.reject(t, tx, ErrDowngrade)
 }
 
 func TestInsufficientBalance(t *testing.T) {
 	f := newFixture(t, schemes.NameMLDSA65)
 	tx := f.spendClassical(t, 1_000_001)
-	if err := f.ledger.Apply(tx); !errors.Is(err, ErrInsufficientFunds) {
-		t.Fatalf("got %v", err)
-	}
+	f.reject(t, tx, ErrInsufficientFunds)
 	if mustWallet(t, f.ledger, "alice").Balance != 1_000_000 {
 		t.Fatal("insufficient-balance path mutated funds")
 	}
@@ -216,9 +190,7 @@ func TestActivateWithoutBothSignaturesRejected(t *testing.T) {
 	if err := SignClassical(&tx, f.aliceClassical.PrivateKey); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.ledger.Apply(tx); !errors.Is(err, ErrMissingPQC) {
-		t.Fatalf("got %v", err)
-	}
+	f.reject(t, tx, ErrMissingPQC)
 }
 
 func TestZeroAndNegativeAmountsRejected(t *testing.T) {
@@ -228,8 +200,6 @@ func TestZeroAndNegativeAmountsRejected(t *testing.T) {
 		if err := SignClassical(&tx, f.aliceClassical.PrivateKey); err != nil {
 			t.Fatal(err)
 		}
-		if err := f.ledger.Apply(tx); !errors.Is(err, ErrInvalidAmount) {
-			t.Fatalf("amount %d: %v", amount, err)
-		}
+		f.reject(t, tx, ErrInvalidAmount)
 	}
 }

@@ -83,7 +83,7 @@ func (l *Ledger) Apply(tx Tx) error {
 	case KindRetireClassical:
 		return l.applyRetire(from, tx)
 	case KindDowngrade:
-		return l.applyDowngrade(from, tx)
+		return l.applyDowngrade()
 	default:
 		return ErrUnknownKind
 	}
@@ -186,14 +186,9 @@ func (l *Ledger) applyRetire(from *Wallet, tx Tx) error {
 	return nil
 }
 
-func (l *Ledger) applyDowngrade(from *Wallet, tx Tx) error {
-	// Any attempt to return to CLASSICAL_ONLY is rejected. The
-	// signatures are still checked so a downgrade cannot be used as
-	// an oracle, but the state never moves backward.
-	_ = verifyAuth(from, tx)
-	if from.State == StateClassicalOnly && len(from.PQCCommitment) == 0 {
-		return ErrDowngrade
-	}
+// applyDowngrade refuses every attempt to return to CLASSICAL_ONLY. No
+// signature can authorize it, so none is checked.
+func (l *Ledger) applyDowngrade() error {
 	return ErrDowngrade
 }
 
